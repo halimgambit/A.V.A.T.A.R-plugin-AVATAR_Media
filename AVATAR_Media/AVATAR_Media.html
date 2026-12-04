@@ -7,7 +7,7 @@
     <script src="./hls.min.js"></script>
 
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
         body {
             background: #1e1e2e;
@@ -130,6 +130,34 @@
 
     <script>
         let currentHls = null;
+        let savedMediaVolume = null;
+        const DEFAULT_VOLUME = 0.5;
+        const DUCK_VOLUME = 0.15;
+
+        const getActiveMedia = () => {
+            return document.getElementById('videoPlayer') || document.getElementById('audioPlayer');
+        };
+
+        const applyDefaultVolume = (media) => {
+            if (!media) return;
+            media.volume = DEFAULT_VOLUME;
+        };
+
+        window.setMediaDucking = function(isMuted) {
+            const media = getActiveMedia();
+            if (!media) return;
+
+            if (isMuted) {
+                if (savedMediaVolume === null) {
+                    savedMediaVolume = media.volume;
+                }
+                media.volume = DUCK_VOLUME;
+            } else if (savedMediaVolume !== null) {
+                const restoreValue = savedMediaVolume;
+                savedMediaVolume = null;
+                media.volume = restoreValue;
+            }
+        };
 
         const getFallbackIcon = (type) => {
             if (type === 'story') return '📖';
@@ -141,6 +169,8 @@
             const titleEl = document.getElementById('title');
             const logoEl = document.getElementById('logo');
             const container = document.getElementById('player-container');
+
+            savedMediaVolume = null;
 
             if (currentHls) {
                 currentHls.destroy();
@@ -213,6 +243,7 @@
 
                 const audio = document.getElementById('audioPlayer');
                 const visualizer = document.getElementById('visualizer');
+                applyDefaultVolume(audio);
 
                 audio.addEventListener('play', () => {
                     visualizer.classList.remove('paused');
@@ -242,6 +273,7 @@
                     const loadTrack = (index) => {
                         currentIndex = (index + playlist.length) % playlist.length;
                         audio.src = playlist[currentIndex].url;
+                        applyDefaultVolume(audio);
                         trackTitle.textContent = playlist[currentIndex].title;
                         trackCount.textContent = `${currentIndex + 1} / ${playlist.length}`;
                         audio.play().catch(e => console.error(e));
@@ -260,6 +292,8 @@
 
             container.innerHTML = `<video id="videoPlayer" controls autoplay playsinline></video>`;
             const video = document.getElementById('videoPlayer');
+            applyDefaultVolume(video);
+
             const isHls = mediaInfo.url &&
                 mediaInfo.url.toLowerCase().includes('.m3u8');
 
@@ -267,6 +301,9 @@
                 currentHls = new Hls();
                 currentHls.loadSource(mediaInfo.url);
                 currentHls.attachMedia(video);
+                currentHls.on(Hls.Events.MANIFEST_PARSED, () => {
+                    applyDefaultVolume(video);
+                });
             } else {
                 video.src = mediaInfo.url;
                 video.play().catch(err =>
