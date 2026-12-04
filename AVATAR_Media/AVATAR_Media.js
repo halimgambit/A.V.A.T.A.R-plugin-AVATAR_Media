@@ -3,10 +3,11 @@ import fs from "fs/promises";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename)
+const __dirname = path.dirname(__filename);
 
 let mediaWindow = null;
 let lastStory = null;
+let mediaPlaying = false;
 
 const resolvePath = (p) => p.replace(/%([^%]+)%/g, (_, env) => process.env[env] || '');
 
@@ -16,6 +17,28 @@ const getPlaylistDir = () => resolvePath(Config.modules.AVATAR_Media.PLAYLIST_DI
 
 const VIDEO_EXTENSIONS = [".mp4", ".mkv", ".avi", ".mov", ".m4v"];
 const AUDIO_EXTENSIONS = [".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".wma"];
+
+export async function mute(clientFrom, clientTo) {
+    if (!clientTo) return;
+    if (typeof Avatar.clientPlugin === "function") {
+        Avatar.clientPlugin(clientTo, "AVATAR_Media", {
+            action: { command: "duckMedia", muted: true },
+            client: clientTo,
+            toClient: clientTo
+        }, () => {});
+    }
+}
+
+export async function unmute(clientFrom, clientTo) {
+    if (!clientTo) return;
+    if (typeof Avatar.clientPlugin === "function") {
+        Avatar.clientPlugin(clientTo, "AVATAR_Media", {
+            action: { command: "duckMedia", muted: false },
+            client: clientTo,
+            toClient: clientTo
+        }, () => {});
+    }
+}
 
 export async function init() {
     await Avatar.lang.addPluginPak("AVATAR_Media");
@@ -34,11 +57,19 @@ export async function action(data, callback) {
             playMusic: () => playMusic(data, client, toClient, Locale),
             playPlaylist: () => playPlaylist(data, client, toClient, Locale),
             playStory: () => playStory(data, client, toClient, Locale),
-            stopMedia: () => stopMedia(client, toClient, Locale)
+            stopMedia: () => stopMedia(client, toClient, Locale),
+            duckMedia: async () => {
+                if (mediaWindow && !mediaWindow.isDestroyed()) {
+                    const flag = Boolean(data.action?.muted);
+                    await mediaWindow.webContents.executeJavaScript(
+                        `if (typeof window.setMediaDucking === "function") window.setMediaDucking(${flag});`
+                    );
+                }
+            }
         };
 
-		info("AVATAR_Media:", data.action.command, "from", client, "to", toClient);
-        
+        info("AVATAR_Media:", data.action.command, "from", client, "to", toClient);
+
         if (tblActions[data.action?.command]) {
             await tblActions[data.action?.command]();
         }
@@ -51,8 +82,20 @@ export async function action(data, callback) {
     }
 }
 
+/*
 const normalizeStr = (str = "") =>
     str.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+*/
+
+const normalizeStr = (str = "") => str
+    .toString()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\bmelodie\b/g, "melody")
+    .replace(/\b(orien|orion)\b/g, "orient")
+    .replace(/\s+/g, " ")
+    .trim();
 
 const openMediaWindow = async (mediaInfo) => {
     const payload = JSON.stringify(mediaInfo);
@@ -102,6 +145,7 @@ const openMediaWindow = async (mediaInfo) => {
 };
 
 const listenRadio = async (data, client, toClient, Locale) => {
+
     if (data.mediaData) {
         await openMediaWindow(data.mediaData);
         return;
@@ -122,21 +166,20 @@ const listenRadio = async (data, client, toClient, Locale) => {
     info(`AVATAR_Media Radio : ${key} → ${radio.url}`);
     const mediaInfo = { type: "radio", name: key, url: radio.url, logo: radio.logo || "" };
 
-    Avatar.speak(Locale.get(["speech.playRadio", key]), client, async () => {
     info(Locale.get(["speech.playRadio", key]));
-    if (typeof Avatar.clientPlugin === "function" && toClient) {
-        Avatar.clientPlugin(toClient, "AVATAR_Media", {
-            action: { command: "listenRadio" },
-            client: client,
-            toClient: toClient,
-            mediaData: mediaInfo
-        }, () => {});
-    } else {
-        await openMediaWindow(mediaInfo);
-    }
-    Avatar.Speech.end(client);
-});
-
+    Avatar.speak(Locale.get(["speech.playRadio", key]), client, async () => {
+        if (typeof Avatar.clientPlugin === "function" && toClient) {
+            Avatar.clientPlugin(toClient, "AVATAR_Media", {
+                action: { command: "listenRadio" },
+                client: client,
+                toClient: toClient,
+                mediaData: mediaInfo
+            }, () => {});
+        } else {
+            await openMediaWindow(mediaInfo);
+        }
+        Avatar.Speech.end(client);
+    });
 };
 
 const askUnknownRadio = (data, client, toClient, Locale, callback) => {
@@ -179,7 +222,6 @@ const askUnknownRadio = (data, client, toClient, Locale, callback) => {
     });
 };
 
-
 const loadChannels = async () => {
     const jsonPath = path.resolve(__dirname, "channels.json");
     try {
@@ -214,21 +256,20 @@ const watchTv = async (data, client, toClient, Locale) => {
 
     Avatar.speak(Locale.get(["speech.playTv", key]), client, async () => {
         info(Locale.get(["speech.playTv", key]));
-    if (typeof Avatar.clientPlugin === "function" && toClient) {
-        Avatar.clientPlugin(toClient, "AVATAR_Media", {
-            action: { command: "watchTv" },
-            client: client,
-            toClient: toClient,
-            mediaData: mediaInfo
-        }, () => {});
-    } else {
-        await openMediaWindow(mediaInfo);
-    }
+        if (typeof Avatar.clientPlugin === "function" && toClient) {
+            Avatar.clientPlugin(toClient, "AVATAR_Media", {
+                action: { command: "watchTv" },
+                client: client,
+                toClient: toClient,
+                mediaData: mediaInfo
+            }, () => {});
+        } else {
+            await openMediaWindow(mediaInfo);
+        }
         Avatar.Speech.end(client);
     });
     return;
 };
-
 
 // ============================================================
 // RECHERCHE RÉCURSIVE DES VIDÉOS
@@ -368,18 +409,18 @@ const playMovie = async (data, client, toClient, Locale) => {
             info(`AVATAR_Media Film : ${foundMovie.title} → ${videoUrl}`);
             const mediaInfo = { type: "movie", name: foundMovie.title, url: videoUrl, logo: "" };
 
-             Avatar.speak(Locale.get(["speech.playMovie", foundMovie.title]), client, async () => {
-            info(Locale.get(["speech.playMovie", foundMovie.title]));
-             if (typeof Avatar.clientPlugin === "function" && toClient) {
-                Avatar.clientPlugin(toClient, "AVATAR_Media", {
-                    action: { command: "playMovie" },
-                    client: client,
-                    toClient: toClient,
-                    mediaData: mediaInfo
-                }, () => {});
-            } else {
-                await openMediaWindow(mediaInfo);
-            }
+            Avatar.speak(Locale.get(["speech.playMovie", foundMovie.title]), client, async () => {
+                info(Locale.get(["speech.playMovie", foundMovie.title]));
+                if (typeof Avatar.clientPlugin === "function" && toClient) {
+                    Avatar.clientPlugin(toClient, "AVATAR_Media", {
+                        action: { command: "playMovie" },
+                        client: client,
+                        toClient: toClient,
+                        mediaData: mediaInfo
+                    }, () => {});
+                } else {
+                    await openMediaWindow(mediaInfo);
+                }
                 Avatar.Speech.end(client);
             });
             return;
@@ -410,6 +451,7 @@ const getAudioFiles = async (dir) => {
                 }
             }
         }
+
     } catch (err) {
         error(`AVATAR_Media: Erreur lecture répertoire musique [${dir}] : ${err.message}`);
     }
@@ -420,7 +462,6 @@ const getAudioFiles = async (dir) => {
 // PLAY MUSIC (TITRE, ARTISTE/DOSSIER OU PLAYLIST .M3U)
 // ============================================================
 const playMusic = async (data, client, toClient, Locale) => {
-    // 1. Exécution sur le client distant (Salon / Chambre)
     if (data.mediaData) {
         await openMediaWindow(data.mediaData);
         return;
@@ -430,15 +471,16 @@ const playMusic = async (data, client, toClient, Locale) => {
         const musicDir = getMusicDir();
         const playlistDir = getPlaylistDir();
         const sentence = (data.rawSentence || data.action?.sentence || "").toLowerCase();
-        const cleanSentence = normalizeStr(sentence);
 
-        info("phrase nettoyer", cleanSentence)
+        const cleanQuery = sentence
+            .replace(/\b(s'il\s+te\s+plaît|s'il\s+vous\s+plaît|s'il\s+te\s+plait|s'il\s+vous\s+plait|stp|svp)\b/gi, "")
+            .replace(/\b(le|la|les|du|de|des|et|un|une|musique|l'artiste|chanteur|chanteuse|groupe|chanson|l'album|album|met|mets|moi|lance|joue|je|veux|écouter)\b/gi, "")
+            .replace(/\s+/g, " ")
+            .trim();
 
-        const stopWords = new Set(["le", "la", "les", "du", "de", "des", "et",
-        "un", "une", "musique", "l'artiste", "chanteur", "chanteuse", "groupe",
-        "chanson", "l'album", "album", "mets", "lance", "joue", "je", "veux", "écouter"]);
-        const keywords = cleanSentence.split(" ").filter(w => w.length > 1 && !stopWords.has(w));
-
+        const cleanSentence = normalizeStr(cleanQuery);
+        const keywords = cleanSentence ? cleanSentence.split(" ").filter(w => w.length > 1)
+            .map(w => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w)) : [];
 
         let tracksToPlay = [];
         let displayTitle = "Musique";
@@ -525,17 +567,17 @@ const playMusic = async (data, client, toClient, Locale) => {
             };
 
             Avatar.speak(Locale.get(["speech.playMusic", displayTitle]), client, async () => {
-                 info(Locale.get(["speech.playMusic", displayTitle]));
-             if (typeof Avatar.clientPlugin === "function" && toClient) {
-                Avatar.clientPlugin(toClient, "AVATAR_Media", {
-                    action: { command: "playMusic" },
-                    client: client,
-                    toClient: toClient,
-                    mediaData: mediaInfo
-                }, () => {});
-            } else {
-                await openMediaWindow(mediaInfo);
-            }
+                info(Locale.get(["speech.playMusic", displayTitle]));
+                if (typeof Avatar.clientPlugin === "function" && toClient) {
+                    Avatar.clientPlugin(toClient, "AVATAR_Media", {
+                        action: { command: "playMusic" },
+                        client: client,
+                        toClient: toClient,
+                        mediaData: mediaInfo
+                    }, () => {});
+                } else {
+                    await openMediaWindow(mediaInfo);
+                }
                 Avatar.Speech.end(client);
             });
             return;
@@ -547,13 +589,10 @@ const playMusic = async (data, client, toClient, Locale) => {
     }
 };
 
-
 // ============================================================
 // PLAY PLAYLIST (LECTURE D'UNE PLAYLIST .M3U / .M3U8)
 // ============================================================
-
 const playPlaylist = async (data, client, toClient, Locale) => {
-    // 1. Exécution sur le client distant (Salon / Chambre)
     if (data.mediaData) {
         await openMediaWindow(data.mediaData);
         return;
@@ -562,14 +601,13 @@ const playPlaylist = async (data, client, toClient, Locale) => {
     try {
         const musicDir = getMusicDir();
         const playlistDir = getPlaylistDir();
-        const sentence = (data.rawSentence || data.action?.sentence || "").toLowerCase();
-        const cleanSentence = normalizeStr(sentence);
+        const sentence = data.rawSentence || data.action?.sentence || "";
+        const cleanQuery = sentence
+            .replace(/\b(le|la|les|du|de|des|et|un|une|ma|mon|mes|playlist|playlists|liste|lecture|mets|mettre|lance|lancer|joue|jouer|ecoute|écouter)\b/gi, "")
+            .replace(/\s+/g, " ")
+            .trim();
 
-        info("Phrase:", cleanSentence);
-
-        const stopWords = new Set(["le", "la", "les", "du", "de", "des", "et", "un", "une", "ma",
-        "playlist", "liste", "lecture", "mets", "lance", "joue", "ecoute", "ecouter"]);
-        const keywords = cleanSentence.split(" ").filter(w => w.length > 1 && !stopWords.has(w));
+        const cleanSentence = normalizeStr(cleanQuery);
 
         if (!playlistDir) {
             return Avatar.speak(Locale.get("speech.noPlaylistFound"), client);
@@ -585,9 +623,10 @@ const playPlaylist = async (data, client, toClient, Locale) => {
         }
 
         let foundPl = null;
-        if (keywords.length === 0) {
+        if (!cleanSentence) {
             foundPl = plFolders[Math.floor(Math.random() * plFolders.length)];
         } else {
+            const keywords = cleanSentence.split(" ").filter(w => w.length > 1);
             foundPl = plFolders.find(f => {
                 const name = normalizeStr(f.name);
                 return keywords.every(k => name.includes(k));
@@ -638,19 +677,18 @@ const playPlaylist = async (data, client, toClient, Locale) => {
             const speechMsg = Locale.get(["speech.playPlaylist", displayTitle]);
             info(speechMsg);
             Avatar.speak(speechMsg, client, async () => {
-            if (typeof Avatar.clientPlugin === "function" && toClient) {
-                Avatar.clientPlugin(toClient, "AVATAR_Media", {
-                   action: { command: "playPlaylist" },
-                    client: client,
-                    toClient: toClient,
-                    mediaData: mediaInfo
-                }, () => {});
-            } else {
-                await openMediaWindow(mediaInfo);
-            }
+                if (typeof Avatar.clientPlugin === "function" && toClient) {
+                    Avatar.clientPlugin(toClient, "AVATAR_Media", {
+                        action: { command: "playPlaylist" },
+                        client: client,
+                        toClient: toClient,
+                        mediaData: mediaInfo
+                    }, () => {});
+                } else {
+                    await openMediaWindow(mediaInfo);
+                }
                 Avatar.Speech.end(client);
             });
-            return;
         });
 
     } catch (err) {
@@ -658,7 +696,6 @@ const playPlaylist = async (data, client, toClient, Locale) => {
         Avatar.speak(Locale.get("speech.errorApi"), client);
     }
 };
-
 
 const playStory = async (data, client, toClient, Locale) => {
     try {
@@ -673,17 +710,15 @@ const playStory = async (data, client, toClient, Locale) => {
         const keys = Object.keys(stories);
 
         if (!keys.length) {
-            return Avatar.speak(Locale.get("speech.noStory"), client, () => Avatar.Speech.end(client))
+            return Avatar.speak(Locale.get("speech.noStory"), client, () => Avatar.Speech.end(client));
         }
 
-        // Recherche de l'histoire demandée
         const sortedKeys = [...keys].sort((a, b) => b.length - a.length);
 
         let foundStory = sortedKeys.find(key =>
             sentence.includes(normalizeStr(key))
         );
 
-        // Si aucune histoire n'est demandée, choix aléatoire
         if (!foundStory) {
             const available = keys.filter(key => key !== lastStory);
             const pool = available.length ? available : keys;
@@ -722,17 +757,16 @@ const playStory = async (data, client, toClient, Locale) => {
     }
 };
 
-
 const stopMedia = async (client, toClient, Locale) => {
+
     if (typeof Avatar.clientPlugin === "function" && toClient) {
         Avatar.clientPlugin(toClient, "AVATAR_Media", {
             action: { command: "stopMedia" },
             client: toClient,
             toClient: toClient
         }, () => {});
-
         Avatar.speak(Locale.get("speech.stop"), client, () => {
-			info(Locale.get("speech.stop"));
+            info(Locale.get("speech.stop"));
             Avatar.Speech.end(client);
         });
         return;
@@ -742,4 +776,5 @@ const stopMedia = async (client, toClient, Locale) => {
         mediaWindow.close();
         mediaWindow = null;
     }
+
 };
