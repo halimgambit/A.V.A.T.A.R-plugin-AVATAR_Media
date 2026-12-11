@@ -114,18 +114,19 @@ const openMediaWindow = async (mediaInfo) => {
     mainWin?.focus();
 
     mediaWindow = await Avatar.Interface.BrowserWindow({
-        parent: mainWin,
-        center: true,
-        frame: true,
-        movable: true,
-        resizable: true,
-        minimizable: false,
-        alwaysOnTop: true,
-        show: true,
-        width: 1990,
-        height: 1250,
-        title: "AVATAR MediaPlayer"
-    }, path.resolve(__dirname, "AVATAR_Media.html"), false);
+    parent: mainWin,
+    frame: true,
+    movable: true,
+    resizable: true,
+    minimizable: false,
+    alwaysOnTop: true,
+    show: true,
+    title: "AVATAR MediaPlayer"
+}, path.resolve(__dirname, "AVATAR_Media.html"), false);
+
+if (mediaWindow) {
+    mediaWindow.maximize();
+}
 
     mediaWindow.webContents.on("did-fail-load", (errorCode, errorDescription) => {
         error(`MediaPlayer load error : ${errorCode} - ${errorDescription}`);
@@ -474,7 +475,13 @@ const playMusic = async (data, client, toClient, Locale) => {
 
         const cleanQuery = sentence
             .replace(/\b(s'il\s+te\s+plaît|s'il\s+vous\s+plaît|s'il\s+te\s+plait|s'il\s+vous\s+plait|stp|svp)\b/gi, "")
-            .replace(/\b(le|la|les|du|de|des|et|un|une|musique|l'artiste|chanteur|chanteuse|groupe|chanson|l'album|album|met|mets|moi|lance|joue|je|veux|écouter)\b/gi, "")
+            .replace(/\b(le|la|les|du|de|des|et|un|une|musique|l'artiste|chanteur|chanteuse|groupe|chanson|l'album|album)\b/gi, "")
+            .replace(/^fais-moi écouter\s+/i, '')
+            .replace(/^écoute\s+/i, '')
+            .replace(/^joue\s+/i, '')
+            .replace(/^mets-moi\s+/i, '')
+            .replace(/^mets\s+/i, '')
+            .replace(/^lance\s+/i, '')
             .replace(/\s+/g, " ")
             .trim();
 
